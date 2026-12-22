@@ -1,0 +1,18 @@
+plugins { id "com.android.application"; id "org.jetbrains.kotlin.android" }
+def n = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int
+android {
+  namespace "com.mannu.deployer"; compileSdk 34
+  defaultConfig {
+    applicationId "com.mannu.deployer"; minSdk 26; targetSdk 34
+    versionCode 1 + n; versionName "1.0.${n}"
+    ndk { abiFilters "arm64-v8a" }
+    externalNativeBuild { cmake { arguments "-DANDROID_STL=c++_shared" } }
+  }
+  signingConfigs { debug { storeFile file("debug.keystore"); storePassword "android"; keyAlias "k"; keyPassword "android" } }
+  externalNativeBuild { cmake { path "src/main/cpp/CMakeLists.txt" } }
+  sourceSets { main { jniLibs.srcDirs = ["libnode/bin"] } }
+  androidResources { ignoreAssetsPattern "!.git:!.DS_Store" }
+  packagingOptions { jniLibs { useLegacyPackaging true } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  kotlinOptions { jvmTarget = "17" }
+}
