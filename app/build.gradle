@@ -3,7 +3,7 @@ plugins {
     id "org.jetbrains.kotlin.android"
 }
 
-def n = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as int
+def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
 
 android {
     namespace "com.mannu.deployer"
@@ -13,11 +13,13 @@ android {
         applicationId "com.mannu.deployer"
         minSdk 26
         targetSdk 34
-        versionCode 1 + n
-        versionName "1.0.${n}"
+        versionCode 1 + runNumber
+        versionName "1.0.${runNumber}"
+
         ndk {
             abiFilters "arm64-v8a"
         }
+
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_STL=c++_shared"
@@ -27,16 +29,31 @@ android {
 
     signingConfigs {
         debug {
-            storeFile file("debug.keystore")
-            storePassword "android"
-            keyAlias "k"
-            keyPassword "android"
+            def keystoreFile = file("debug.keystore")
+            if (keystoreFile.exists()) {
+                storeFile keystoreFile
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
     }
 
     externalNativeBuild {
         cmake {
             path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
         }
     }
 
