@@ -12,7 +12,7 @@ class NodeService : Service() {
   override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
     if (i?.action == "STOP") { quit(); return START_NOT_STICKY }
     getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("s", "Server", NotificationManager.IMPORTANCE_LOW))
-    startForeground(1, Notification.Builder(this, "s").setSmallIcon(R.drawable.logo).setContentTitle("Repo Deployer service is active").build())
+    startForeground(1, Notification.Builder(this, "s").setSmallIcon(R.drawable.logo).setContentTitle("Hosting Deployer service is active").build())
     if (!started) {
       started = true
       File(filesDir, "state").writeText("STARTING ${Process.myPid()}")
