@@ -148,7 +148,7 @@ class MainActivity : Activity() {
       button(if (light) "Use Pure AMOLED Black" else "Use Pure White") { p.edit().putBoolean("light", !light).apply(); recreate() },
       text("GitHub token"), token, button("Save token") { p.edit().putString("token", token.text.toString().trim()).apply(); toast("Saved") },
       text("Stored unencrypted in app storage. Projects you run can read it, so run only code you trust.", 12f),
-      text("About\nRepo Deployer v" + packageManager.getPackageInfo(packageName, 0).versionName + "\nDeveloped by Mannu")))
+      text("About\nHosting Deployer v" + packageManager.getPackageInfo(packageName, 0).versionName + "\nDeveloped by Mannu")))
     val pages = listOf(home, logPage, deploy, settings)
     val body = FrameLayout(this).apply { pages.forEach { addView(it) } }
     fun select(n: Int) { pages.forEachIndexed { i, v -> v.visibility = if (i == n) View.VISIBLE else View.GONE }; p.edit().putInt("tab", n).apply() }
@@ -156,7 +156,7 @@ class MainActivity : Activity() {
       listOf("Home", "Logs", "Deploy", "Settings").forEachIndexed { i, n -> addView(button(n) { select(i) }.apply { isAllCaps = false }, LinearLayout.LayoutParams(0, -2, 1f)) }
     }
     val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL
-      addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.logo) }, 120, 120); addView(text("Repo Deployer", 20f)) }
+      addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.logo) }, 120, 120); addView(text("Hosting Deployer", 20f)) }
     setContentView(LinearLayout(this).apply { orientation = 1; fitsSystemWindows = true
       addView(header); addView(body, LinearLayout.LayoutParams(-1, 0, 1f)); addView(nav) })
     select(p.getInt("tab", 0))
