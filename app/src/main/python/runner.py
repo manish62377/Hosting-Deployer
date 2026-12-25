@@ -1,4 +1,5 @@
-import asyncio, importlib, inspect, os, re, runpy, shlex, signal, sys, traceback
+import asyncio, hashlib, importlib, inspect, io, json, os, re, runpy, shlex, signal, sys, traceback
+import urllib.request, zipfile
 from importlib import metadata
 from socketserver import ThreadingMixIn
 from wsgiref.simple_server import WSGIServer, make_server
@@ -39,41 +40,81 @@ def requirements():
         return tomllib.loads(read("pyproject.toml")).get("project", {}).get("dependencies", [])
     return []
 
-def install(lines):
-    """Installs only what the app does not already have. Pure-Python wheels only."""
-    from pip._internal.cli.main import main as pip
+def fetch(url):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+def config():
+    try:
+        return json.loads(read("deployer.json") or "{}")
+    except ValueError as error:
+        print("Ignoring invalid deployer.json:", error)
+        return {}
+
+def wheel(req):
+    """Newest pure-Python wheel on PyPI that satisfies the requirement."""
+    from pip._vendor.packaging.version import Version, InvalidVersion
+    from pip._vendor.packaging.specifiers import SpecifierSet
+    releases = json.loads(fetch(f"https://pypi.org/pypi/{req.name}/json"))["releases"]
+    versions = []
+    for text in releases:
+        try:
+            versions.append((Version(text), text))
+        except InvalidVersion:
+            pass
+    allowed = set(req.specifier.filter([v for v, _ in versions]))
+    for version, text in sorted(versions, reverse=True):
+        for item in releases[text] if version in allowed else []:
+            python = item.get("requires_python") or ""
+            if (not item.get("yanked") and re.search(r"py3-none-any\.whl$", item["filename"])
+                    and SpecifierSet(python).contains("%d.%d.%d" % sys.version_info[:3])):
+                return item
+    raise RuntimeError("no pure-Python wheel (it needs native code or ships only source)")
+
+def install(lines, settings):
+    """Installs what it can. A failed package is reported and the rest continue."""
     from pip._vendor.packaging.requirements import Requirement
     target = os.path.join(BASE, "pydeps")
     os.makedirs(target, exist_ok=True)
     sys.path.insert(0, target)
-    queue, seen = [Requirement(l) for l in lines], set()
+    skip = {n.lower() for n in settings.get("skip", [])}
+    replace = {k.lower(): v for k, v in settings.get("replace", {}).items()}
+    queue, seen, failed = list(lines), set(), []
     while queue:
-        req = queue.pop(0)
-        if req.marker and not req.marker.evaluate({"extra": ""}):
-            continue
-        key = (req.name.lower(), str(req.specifier), tuple(sorted(req.extras)))
-        if key in seen:
-            continue
-        seen.add(key)
+        line = queue.pop(0)
         try:
-            found = req.specifier.contains(metadata.version(req.name), prereleases=True)
-        except metadata.PackageNotFoundError:
-            found = False
-        if not found:
-            print("Installing", req.name)
-            spec = req.name + str(req.specifier)
-            if pip(["install", "--no-deps", "--only-binary=:all:", "--platform", "any",
-                    "--implementation", "py", "--python-version", "3.11", "--no-compile",
-                    "--upgrade", "--target", target, spec]) != 0:
-                raise RuntimeError(f"Cannot install {spec}. It may need native code that is not available on Android.")
-            importlib.invalidate_caches()
-        for line in metadata.requires(req.name) or []:
-            dep = Requirement(line)
-            if dep.marker:
-                if not any(dep.marker.evaluate({"extra": e}) for e in {"", *req.extras}):
-                    continue
-                dep.marker = None
-            queue.append(dep)
+            req = Requirement(line)
+            req = Requirement(replace.get(req.name.lower(), line))
+            if req.name.lower() in skip or (req.marker and not req.marker.evaluate({"extra": ""})):
+                continue
+            key = (req.name.lower(), str(req.specifier), tuple(sorted(req.extras)))
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                found = req.specifier.contains(metadata.version(req.name), prereleases=True)
+            except metadata.PackageNotFoundError:
+                found = False
+            if not found:
+                print("Installing", req.name)
+                item = wheel(req)
+                data = fetch(item["url"])
+                if hashlib.sha256(data).hexdigest() != item["digests"]["sha256"]:
+                    raise RuntimeError("checksum mismatch")
+                zipfile.ZipFile(io.BytesIO(data)).extractall(target)
+                importlib.invalidate_caches()
+            for need in metadata.requires(req.name) or []:
+                dep = Requirement(need)
+                if dep.marker:
+                    if not any(dep.marker.evaluate({"extra": e}) for e in {"", *req.extras}):
+                        continue
+                    dep.marker = None
+                queue.append(str(dep))
+        except Exception as error:
+            print(f"FAILED {line}: {error}")
+            failed.append(line)
+    if failed:
+        print(f"{len(failed)} package(s) not installed: {', '.join(failed)}. Trying to start anyway.")
 
 class Server(ThreadingMixIn, WSGIServer):
     daemon_threads = True
@@ -95,6 +136,8 @@ def start():
             raise RuntimeError("Procfile needs module:app")
         module, name = target.split(":")
         return serve(getattr(importlib.import_module(module), name))
+    if config().get("start"):
+        args = ["python", config()["start"]]
     if len(args) > 1 and args[0].startswith("python") and args[1].endswith(".py"):
         entry = args[1]
     else:
@@ -132,9 +175,12 @@ def run(base):
         sys.path.insert(0, PROJECT)
         print("Python", sys.version.split()[0])
         state("BUILDING")
+        print("[1/3] Reading requirements")
         lines = requirements()
+        print("[2/3] Installing", len(lines), "requirement(s)")
         if lines:
-            install(lines)
+            install(lines, config())
+        print("[3/3] Starting the project")
         asyncio.set_event_loop(asyncio.new_event_loop())
         start()
     except BaseException:
