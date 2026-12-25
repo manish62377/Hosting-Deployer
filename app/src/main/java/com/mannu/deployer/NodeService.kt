@@ -2,6 +2,8 @@ package com.mannu.deployer
 import android.app.*
 import android.content.Intent
 import android.os.*
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import java.io.File
 import java.util.zip.ZipFile
 
@@ -18,9 +20,14 @@ class NodeService : Service() {
       File(filesDir, "state").writeText("STARTING ${Process.myPid()}")
       Thread(null, {
         try {
-          unpack()
-          System.loadLibrary("node"); System.loadLibrary("bridge")
-          startNode(File(filesDir, "runner/main.js").path)
+          if (File(filesDir, "project/package.json").exists()) {
+            unpack()
+            System.loadLibrary("node"); System.loadLibrary("bridge")
+            startNode(File(filesDir, "runner/main.js").path)
+          } else {
+            if (!Python.isStarted()) Python.start(AndroidPlatform(this))
+            Python.getInstance().getModule("runner").callAttr("run", filesDir.path)
+          }
         } catch (e: Throwable) {
           File(filesDir, "app.log").appendText("ERROR: $e\n")
           File(filesDir, "state").writeText("ERROR 0")

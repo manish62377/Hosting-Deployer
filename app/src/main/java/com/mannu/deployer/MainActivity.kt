@@ -36,7 +36,7 @@ class MainActivity : Activity() {
   private fun browse(u: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } }
 
   private fun start() {
-    if (!file("project/package.json").exists()) return toast("Load a Node.js project in the Deploy tab first")
+    if (!file("project").isDirectory) return toast("Load a project in the Deploy tab first")
     asked = SystemClock.elapsedRealtime()
     startForegroundService(Intent(this, NodeService::class.java))
   }
@@ -88,30 +88,32 @@ class MainActivity : Activity() {
     val kids = tmp.listFiles().orEmpty()
     val root = if (kids.size == 1 && kids[0].isDirectory) kids[0] else tmp
     val node = File(root, "package.json").exists()
-    val py = File(root, "requirements.txt").exists() || File(root, "pyproject.toml").exists()
-    require(node || py) { "No package.json, requirements.txt or pyproject.toml found" }
-    if (node) {
-      file("project").deleteRecursively(); file("installed").delete()
-      require(root.renameTo(file("project"))) { "Could not save project" }
-    }
+    val py = File(root, "requirements.txt").exists() || File(root, "pyproject.toml").exists() ||
+      root.listFiles().orEmpty().any { it.name.endsWith(".py") }
+    require(node || py) { "No Node.js or Python project found in the repository root" }
+    file("project").deleteRecursively(); file("pydeps").deleteRecursively(); file("installed").delete()
+    require(root.renameTo(file("project"))) { "Could not save project" }
     tmp.deleteRecursively()
-    runOnUiThread { result.text = if (node) "Node.js project ready. Turn power on in Home." else "Python project detected. It cannot run on this phone; use Cloud deploy." }
+    runOnUiThread { result.text = if (node) "Node.js project ready. Turn power on in Home." else "Python project ready. Turn power on in Home." }
   }
   private fun load(open: () -> InputStream) {
     stop(); result.text = "Loading..."
     Thread { runCatching { unzip(open()) }.onFailure { runOnUiThread { result.text = "Error: ${it.message}" } } }.start()
   }
-  private fun download(repo: String): InputStream {
-    var c = URL("https://api.github.com/repos/$repo/zipball").openConnection() as HttpURLConnection
+  // Accepts owner/repo or any GitHub repository link, including /tree/branch
+  private fun parse(s: String) = Regex("""(?:(?:https?://)?(?:www\.)?github\.com/|git@github\.com:)?([\w-]+)/([\w.-]+?)(?:\.git)?(?:/tree/([^?#]+?))?(?:/(?:blob|issues|pulls|releases|actions)[^?#]*)?/?(?:[?#].*)?""")
+    .matchEntire(s.trim())?.destructured
+  private fun download(link: String): InputStream {
+    val (owner, name, ref) = parse(link)!!
+    var c = URL("https://api.github.com/repos/$owner/$name/zipball" + if (ref.isEmpty()) "" else "/$ref").openConnection() as HttpURLConnection
     c.instanceFollowRedirects = false
     p.getString("token", "")!!.let { if (it.isNotEmpty()) c.setRequestProperty("Authorization", "Bearer $it") }
-    // Redirect पर token नहीं भेजते
+    // The token is not sent to the redirect target
     if (c.responseCode in 300..399) c = URL(c.getHeaderField("Location")).openConnection() as HttpURLConnection
     require(c.responseCode == 200) { "GitHub HTTP ${c.responseCode}" }
     return c.inputStream
   }
-  private fun clean(s: String) = s.trim().removePrefix("https://github.com/").removeSuffix("/").removeSuffix(".git")
-  private fun valid(s: String) = Regex("[\\w-]+/[\\w.-]+").matches(s)
+  private fun slug(s: String) = parse(s)?.let { (o, n, _) -> "$o/$n" }
 
   override fun onActivityResult(q: Int, r: Int, d: Intent?) {
     val u = d?.data ?: return
@@ -137,11 +139,11 @@ class MainActivity : Activity() {
       button("Restart") { stop(); ui.postDelayed({ start() }, 800) }, text("Recent logs"), preview))
     val logPage = page(button("Copy logs") { copy(logs.text.toString()) }, button("Clear logs") { file("app.log").writeText("") }, logScroll)
     val deploy = scroll(page(repo, button("Load from GitHub") {
-        val r = clean(repo.text.toString()); if (valid(r)) load { download(r) } else toast("Use owner/repo")
+        val r = repo.text.toString(); if (parse(r) != null) load { download(r) } else toast("Enter a GitHub repository link")
       }, button("Upload ZIP") { startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("application/zip"), 1) }, result,
       text("Cloud deploy (Node.js or Python)"), cloud, button("Open deploy request on GitHub") {
-        val c = clean(cloud.text.toString()); val r = clean(repo.text.toString())
-        if (valid(c) && valid(r)) { p.edit().putString("cloud", c).apply(); browse("https://github.com/$c/issues/new?title=" + Uri.encode("deploy: $r")) }
+        val c = slug(cloud.text.toString()); val r = slug(repo.text.toString())
+        if (c != null && r != null) { p.edit().putString("cloud", c).apply(); browse("https://github.com/$c/issues/new?title=" + Uri.encode("deploy: $r")) }
         else toast("Fill both repository fields")
       }))
     val settings = scroll(page(text("Theme"),
