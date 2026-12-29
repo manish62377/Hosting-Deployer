@@ -2,6 +2,62 @@ const fs = require('fs');
 const path = require('path');
 const util = require('util');
 
+// --- Node 18 compatibility polyfills (for undici@7 / modern packages on nodejs-mobile v18.20.4) ---
+if (typeof globalThis.File === 'undefined') {
+  try {
+    const { File } = require('buffer');
+    if (File) globalThis.File = File;
+  } catch {}
+}
+if (typeof String.prototype.isWellFormed !== 'function') {
+  Object.defineProperty(String.prototype, 'isWellFormed', {
+    configurable: true,
+    writable: true,
+    value: function isWellFormed() {
+      const s = String(this);
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+          if (i + 1 >= s.length) return false;
+          const next = s.charCodeAt(i + 1);
+          if (next < 0xDC00 || next > 0xDFFF) return false;
+          i++;
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+          return false;
+        }
+      }
+      return true;
+    }
+  });
+}
+if (typeof String.prototype.toWellFormed !== 'function') {
+  Object.defineProperty(String.prototype, 'toWellFormed', {
+    configurable: true,
+    writable: true,
+    value: function toWellFormed() {
+      const s = String(this);
+      let out = '';
+      for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+          const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+          if (next >= 0xDC00 && next <= 0xDFFF) {
+            out += s[i] + s[i + 1];
+            i++;
+          } else {
+            out += '\uFFFD';
+          }
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+          out += '\uFFFD';
+        } else {
+          out += s[i];
+        }
+      }
+      return out;
+    }
+  });
+}
+
 const base = process.env.BASE_DIR || path.resolve(__dirname, '..');
 const dir = path.join(base, 'project');
 const appLog = path.join(base, 'app.log');
@@ -64,6 +120,9 @@ function diagnoseText(text) {
       return { code: 'NODE_MISSING_MODULE', pkg, msg: `Missing npm package '${pkg}'.`, reply: `Auto-fix: '${pkg}' install karke dubara start karenge.` };
     }
     return { code: 'NODE_MISSING_FILE', msg: `Local file '${mod}' nahi mili.`, reply: 'Check repo structure and require path.' };
+  }
+  if (lower.includes('file is not defined')) {
+    return { code: 'NODE18_COMPAT', msg: 'Package Node 20+ ka File API maang raha hai (app mein Node 18.20.4 hai).', reply: 'Fix: package.json mein overrides se cheerio@1.0.0-rc.12 ya undici@6 pin karein.' };
   }
   if (lower.includes('eaddrinuse')) {
     return { code: 'PORT_BUSY', msg: 'Port 8080 pehle se busy hai.', reply: 'Auto-fix: Purana process band karke Restart karein.' };
